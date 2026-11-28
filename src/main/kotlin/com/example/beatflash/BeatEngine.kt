@@ -10,11 +10,14 @@ import com.example.beatflash.dsp.SpectrumNormalizer
 import com.example.beatflash.dsp.TransientFlashDetector
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.sqrt
 
 data class LiveState(
     val beat: BeatState?,
     val gate: GateState,
-    val transientThreshold: Double = 0.0
+    val transientThreshold: Double = 0.0,
+    val bassRms: Double = 0.0,
+    val bassRise: Double = 0.0
 )
 
 enum class ProcessingMode { STANDARD, SIMPLE }
@@ -42,7 +45,7 @@ class BeatEngine(
     }
     private val magnitudes = DoubleArray(FFT_SIZE / 2 + 1)
     private val frame = FloatArray(FFT_SIZE)
-    private val tracker = RealtimeBeatTracker(SAMPLE_RATE, FFT_SIZE, HOP_SIZE)
+    private val tracker = RealtimeBeatTracker(SAMPLE_RATE, HOP_SIZE)
     private val gate = AdaptiveNoiseGate(SAMPLE_RATE)
     private val transientDetector = TransientFlashDetector(SAMPLE_RATE)
     private val spectrum = SpectrumNormalizer(SAMPLE_RATE, FFT_SIZE)
@@ -55,14 +58,10 @@ class BeatEngine(
     fun start(): Boolean = microphone.start()
     fun isRunning(): Boolean = microphone.isRunning()
     fun setSimpleThreshold(value: Double) = transientDetector.setThresholdLevel(value)
+    fun setStandardThreshold(value: Double) = tracker.setPatternThreshold(value)
 
     private fun onSamples(samples: FloatArray) {
         gateState = gate.analyze(samples)
-        if (mode == ProcessingMode.SIMPLE) {
-            val transient = transientDetector.process(samples.size, gateState.inputRms)
-            listener.onState(LiveState(null, gateState, transient.threshold))
-            if (transient.flash) listener.onFlash()
-        }
         ensureCapacity(pendingSize + samples.size)
         samples.copyInto(pending, pendingSize)
         pendingSize += samples.size
@@ -72,9 +71,21 @@ class BeatEngine(
             fft.magnitudes(frame, fftWindow, magnitudes)
             processedFrames++
 
+            val firstBin = (BASS_LOW_HZ * FFT_SIZE + SAMPLE_RATE - 1) / SAMPLE_RATE
+            val lastBin = BASS_HIGH_HZ * FFT_SIZE / SAMPLE_RATE + 1
+            var power = 0.0
+            for (bin in firstBin until lastBin) power += magnitudes[bin] * magnitudes[bin]
+            val bassRms = sqrt(2.0 * power / 0.375) / FFT_SIZE
+
             if (processedFrames % 3L == 0L) listener.onSpectrum(spectrum.process(magnitudes))
-            if (mode == ProcessingMode.STANDARD) {
-                val beatState = tracker.processSpectrum(magnitudes, gateState.gain)
+            if (mode == ProcessingMode.SIMPLE) {
+                val transient = transientDetector.process(HOP_SIZE, bassRms)
+                if (processedFrames % 10L == 0L || transient.flash) {
+                    listener.onState(LiveState(null, gateState, transient.threshold, bassRms, transient.rise))
+                }
+                if (transient.flash) listener.onFlash()
+            } else {
+                val beatState = tracker.processBassLevel(bassRms, gateState.gain)
                 if (processedFrames % 10L == 0L || beatState.flash) {
                     listener.onState(LiveState(beatState, gateState))
                 }

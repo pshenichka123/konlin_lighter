@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -21,12 +23,19 @@ import java.util.Locale
 class MainActivity : Activity(), BeatEngine.Listener {
     companion object {
         private const val PERMISSION_REQUEST = 100
+        private const val FLASH_DURATION_MS = 70L
         private val REQUIRED_PERMISSIONS = arrayOf(
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.CAMERA
         )
     }
 
+    private val idleBackgroundColor = Color.rgb(10, 12, 20)
+    private val idleSpectrumColor = Color.rgb(12, 14, 24)
+    private val flashBackgroundColor = Color.rgb(116, 28, 160)
+    private val backgroundHandler = Handler(Looper.getMainLooper())
+    private val restoreBackground = Runnable { setFlashBackground(false) }
+    private lateinit var root: LinearLayout
     private lateinit var status: TextView
     private lateinit var details: TextView
     private lateinit var startButton: Button
@@ -34,6 +43,10 @@ class MainActivity : Activity(), BeatEngine.Listener {
     private lateinit var simpleButton: Button
     private lateinit var thresholdLabel: TextView
     private lateinit var thresholdSlider: SeekBar
+    private lateinit var thresholdReset: Button
+    private lateinit var standardThresholdLabel: TextView
+    private lateinit var standardThresholdSlider: SeekBar
+    private lateinit var standardThresholdReset: Button
     private lateinit var spectrum: SpectrumView
     private var mode = ProcessingMode.STANDARD
     private var engine: BeatEngine? = null
@@ -53,7 +66,7 @@ class MainActivity : Activity(), BeatEngine.Listener {
                 val level = progress / 100.0
                 thresholdLabel.text = String.format(
                     Locale.US,
-                    "Порог вспышки: %.2f\n0 — любой писк, 1 — почти никогда",
+                    "Порог вспышки: %.2f\n0 — слабый бас, 1 — почти никогда",
                     level
                 )
                 engine?.setSimpleThreshold(level)
@@ -62,17 +75,33 @@ class MainActivity : Activity(), BeatEngine.Listener {
             override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
             override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
         })
+        thresholdReset.setOnClickListener { thresholdSlider.progress = 50 }
+        standardThresholdSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                val level = progress / 100.0
+                standardThresholdLabel.text = String.format(
+                    Locale.US,
+                    "Порог совпадения: %.2f\n0 — чувствительно, 1 — почти никогда",
+                    level
+                )
+                engine?.setStandardThreshold(level)
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
+        })
+        standardThresholdReset.setOnClickListener { standardThresholdSlider.progress = 50 }
         requestAndStart()
     }
 
     private fun buildInterface() {
         val density = resources.displayMetrics.density
         val padding = (18 * density).toInt()
-        val root = LinearLayout(this).apply {
+        root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(padding, padding, padding, padding)
-            setBackgroundColor(Color.rgb(10, 12, 20))
+            setBackgroundColor(idleBackgroundColor)
         }
 
         status = TextView(this).apply {
@@ -93,7 +122,7 @@ class MainActivity : Activity(), BeatEngine.Listener {
         standardButton = Button(this).apply { text = "стандартный обработчик" }
         simpleButton = Button(this).apply { text = "тупой обработчик" }
         thresholdLabel = TextView(this).apply {
-            text = "Порог вспышки: 0.50\n0 — любой писк, 1 — почти никогда"
+            text = "Порог вспышки: 0.50\n0 — слабый бас, 1 — почти никогда"
             textSize = 14f
             setTextColor(Color.rgb(185, 200, 220))
             gravity = Gravity.CENTER
@@ -103,6 +132,19 @@ class MainActivity : Activity(), BeatEngine.Listener {
             progress = 50
             contentDescription = "Порог вспышки тупого обработчика"
         }
+        thresholdReset = Button(this).apply { text = "Сбросить порог тупого обработчика" }
+        standardThresholdLabel = TextView(this).apply {
+            text = "Порог совпадения: 0.50\n0 — чувствительно, 1 — почти никогда"
+            textSize = 14f
+            setTextColor(Color.rgb(185, 200, 220))
+            gravity = Gravity.CENTER
+        }
+        standardThresholdSlider = SeekBar(this).apply {
+            max = 100
+            progress = 50
+            contentDescription = "Порог совпадения стандартного обработчика"
+        }
+        standardThresholdReset = Button(this).apply { text = "Сбросить порог стандартного обработчика" }
         startButton = Button(this).apply { text = "Начать слушать" }
         updateModeButtons()
 
@@ -135,6 +177,22 @@ class MainActivity : Activity(), BeatEngine.Listener {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ))
+        root.addView(thresholdReset, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        root.addView(standardThresholdLabel, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        root.addView(standardThresholdSlider, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        root.addView(standardThresholdReset, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
         root.addView(startButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
@@ -147,6 +205,10 @@ class MainActivity : Activity(), BeatEngine.Listener {
         simpleButton.isEnabled = mode != ProcessingMode.SIMPLE
         thresholdLabel.visibility = if (mode == ProcessingMode.SIMPLE) View.VISIBLE else View.GONE
         thresholdSlider.visibility = if (mode == ProcessingMode.SIMPLE) View.VISIBLE else View.GONE
+        thresholdReset.visibility = if (mode == ProcessingMode.SIMPLE) View.VISIBLE else View.GONE
+        standardThresholdLabel.visibility = if (mode == ProcessingMode.STANDARD) View.VISIBLE else View.GONE
+        standardThresholdSlider.visibility = if (mode == ProcessingMode.STANDARD) View.VISIBLE else View.GONE
+        standardThresholdReset.visibility = if (mode == ProcessingMode.STANDARD) View.VISIBLE else View.GONE
     }
 
     private fun selectMode(selected: ProcessingMode) {
@@ -173,6 +235,7 @@ class MainActivity : Activity(), BeatEngine.Listener {
         torch = TorchController(this)
         engine = BeatEngine(this, mode)
         engine?.setSimpleThreshold(thresholdSlider.progress / 100.0)
+        engine?.setStandardThreshold(standardThresholdSlider.progress / 100.0)
         if (engine?.start() == true) {
             startButton.text = "Остановить"
             status.text = if (mode == ProcessingMode.SIMPLE) "Тупой обработчик" else "Слушаю микрофон"
@@ -189,6 +252,8 @@ class MainActivity : Activity(), BeatEngine.Listener {
     }
 
     private fun stopListening() {
+        backgroundHandler.removeCallbacks(restoreBackground)
+        if (::root.isInitialized && ::spectrum.isInitialized) setFlashBackground(false)
         engine?.close()
         engine = null
         torch?.close()
@@ -219,9 +284,10 @@ class MainActivity : Activity(), BeatEngine.Listener {
                 status.text = "Тупой обработчик"
                 details.text = String.format(
                     Locale.US,
-                    "RMS %.3f  порог вспышки %.3f",
-                    state.gate.inputRms,
-                    state.transientThreshold
+                    "Рост баса %.4f  порог %.4f\nБас RMS %.3f",
+                    state.bassRise,
+                    state.transientThreshold,
+                    state.bassRms
                 )
             } else {
                 if (mode != ProcessingMode.STANDARD) return@runOnUiThread
@@ -261,7 +327,19 @@ class MainActivity : Activity(), BeatEngine.Listener {
     }
 
     override fun onFlash() {
-        runOnUiThread { torch?.pulse() }
+        runOnUiThread {
+            val activeTorch = torch ?: return@runOnUiThread
+            if (!activeTorch.isAvailable || engine?.isRunning() != true) return@runOnUiThread
+            activeTorch.pulse(FLASH_DURATION_MS)
+            backgroundHandler.removeCallbacks(restoreBackground)
+            setFlashBackground(true)
+            backgroundHandler.postDelayed(restoreBackground, FLASH_DURATION_MS)
+        }
+    }
+
+    private fun setFlashBackground(flashing: Boolean) {
+        root.setBackgroundColor(if (flashing) flashBackgroundColor else idleBackgroundColor)
+        spectrum.setBackgroundColor(if (flashing) flashBackgroundColor else idleSpectrumColor)
     }
 
     override fun onError(message: String) {

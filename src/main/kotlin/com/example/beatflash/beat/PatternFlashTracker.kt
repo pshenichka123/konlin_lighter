@@ -14,7 +14,6 @@ internal class PatternFlashTracker(private val noveltyRate: Double) {
         private const val MAX_PERIOD_SECONDS = 12.0
         private const val MIN_COMPARISON_SECONDS = 6
         private const val UPDATE_SECONDS = 0.25
-        private const val MIN_SIMILARITY = 0.60
     }
 
     private data class Pattern(
@@ -34,6 +33,11 @@ internal class PatternFlashTracker(private val noveltyRate: Double) {
     private var framesSinceFlash = Int.MAX_VALUE / 2
     private var previousNovelty = 0.0
     private var noveltyBeforePrevious = 0.0
+    @Volatile private var thresholdLevel = 0.5
+
+    fun setThresholdLevel(value: Double) {
+        thresholdLevel = value.coerceIn(0.0, 1.0)
+    }
 
     val periodSeconds: Double get() = (pattern?.periodFrames ?: 0) / noveltyRate
     val patternSimilarity: Double get() = pattern?.similarity ?: 0.0
@@ -72,6 +76,8 @@ internal class PatternFlashTracker(private val noveltyRate: Double) {
     }
 
     private fun findPattern(): Pattern? {
+        val level = thresholdLevel
+        val minimumSimilarity = 0.20 + 0.78 * level
         val minLag = max(1, (noveltyRate * MIN_PERIOD_SECONDS).toInt())
         val minimumComparison = (noveltyRate * MIN_COMPARISON_SECONDS).toInt()
         val maxLag = minOf(
@@ -102,7 +108,7 @@ internal class PatternFlashTracker(private val noveltyRate: Double) {
             val energy = sqrt(firstEnergy * secondEnergy)
             if (energy < 1e-4) continue
             val similarity = (dot / energy).coerceIn(0.0, 1.0)
-            if (similarity < MIN_SIMILARITY) continue
+            if (similarity < minimumSimilarity) continue
             val adjusted = similarity - 0.02 * ln(lag.toDouble() / minLag)
             if (adjusted > bestAdjusted) {
                 bestLag = lag
@@ -123,7 +129,8 @@ internal class PatternFlashTracker(private val noveltyRate: Double) {
             .filter { position ->
                 val left = shared[(position - 1 + bestLag) % bestLag]
                 val right = shared[(position + 1) % bestLag]
-                shared[position] >= 0.35 && shared[position] >= left && shared[position] > right
+                shared[position] >= 0.10 + 0.70 * level &&
+                    shared[position] >= left && shared[position] > right
             }
             .sortedByDescending { shared[it] }
         val peaks = BooleanArray(bestLag)

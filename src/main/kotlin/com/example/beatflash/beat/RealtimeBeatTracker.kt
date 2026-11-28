@@ -3,7 +3,6 @@ package com.example.beatflash.beat
 import com.example.beatflash.TEMPO_ANALYSIS_INTERVAL_MS
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.ln1p
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -22,7 +21,6 @@ data class BeatState(
 
 class RealtimeBeatTracker(
     private val sampleRate: Int,
-    private val fftSize: Int,
     private val hopSize: Int
 ) {
     companion object {
@@ -32,6 +30,8 @@ class RealtimeBeatTracker(
 
     private val noveltyRate = sampleRate.toDouble() / hopSize
     private val patternTracker = PatternFlashTracker(noveltyRate)
+
+    fun setPatternThreshold(value: Double) = patternTracker.setThresholdLevel(value)
     private val windowSize = (noveltyRate * 4.0).roundToInt().let { if (it % 2 == 0) it + 1 else it }
     private val analysisHop = max(
         1,
@@ -40,7 +40,7 @@ class RealtimeBeatTracker(
     private val novelty = DoubleArray(windowSize)
     private var noveltyWrite = 0
     private var noveltyCount = 0
-    private val previousSpectrum = DoubleArray(fftSize / 2 + 1)
+    private var previousBassLevel = 0.0
     private val window = DoubleArray(windowSize) { index ->
         0.5 - 0.5 * cos(2.0 * PI * index / (windowSize - 1))
     }
@@ -66,15 +66,10 @@ class RealtimeBeatTracker(
         }
     }
 
-    fun processSpectrum(magnitudes: DoubleArray, gateGain: Double): BeatState {
-        val firstBin = max(1, 30 * fftSize / sampleRate)
-        val lastBin = minOf(magnitudes.size, 16_000 * fftSize / sampleRate + 1)
-        var flux = 0.0
-        for (bin in firstBin until lastBin) {
-            val current = ln1p(10.0 * magnitudes[bin] * gateGain)
-            flux += max(0.0, current - previousSpectrum[bin])
-            previousSpectrum[bin] = current
-        }
+    fun processBassLevel(bassRms: Double, gateGain: Double): BeatState {
+        val currentBassLevel = bassRms * gateGain
+        val flux = 100.0 * max(0.0, currentBassLevel - previousBassLevel)
+        previousBassLevel = currentBassLevel
 
         novelty[noveltyWrite] = flux
         noveltyWrite = (noveltyWrite + 1) % windowSize
